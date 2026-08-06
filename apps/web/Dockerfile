@@ -41,5 +41,10 @@ COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html
 # nginx:alpine listens on 80 by default; Traefik routes to it.
 EXPOSE 80
 
+# 127.0.0.1, pas localhost : dans ce conteneur /etc/hosts ne résout
+# "localhost" qu'en IPv6 (::1) alors que nginx n'écoute qu'en IPv4 — wget
+# échouait en "connection refused", Docker marquait le conteneur unhealthy,
+# et Traefik exclut du routage les conteneurs unhealthy (404 public alors
+# que nginx répond très bien en interne — vérifié empiriquement en prod).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost/ >/dev/null || exit 1
+  CMD wget -qO- http://127.0.0.1/ >/dev/null || exit 1
