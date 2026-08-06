@@ -19,6 +19,14 @@ COPY apps/web    ./apps/web
 RUN pnpm install --frozen-lockfile --filter @beatmakerbox/web... \
  || pnpm install --filter @beatmakerbox/web...
 
+# Figé au build : Vite n'inline import.meta.env.VITE_* qu'à partir de
+# variables d'environnement réellement présentes pendant `vite build`, pas
+# depuis --build-arg seul — il faut le redéclarer en ARG + ENV ici (sinon
+# .env.production committé fait foi et une valeur configurée côté quai est
+# silencieusement ignorée).
+ARG VITE_PACKS_API_URL
+ENV VITE_PACKS_API_URL=$VITE_PACKS_API_URL
+
 RUN pnpm --filter @beatmakerbox/web build
 
 # ---- Runtime stage ------------------------------------------------------
