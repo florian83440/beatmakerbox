@@ -14,11 +14,12 @@ This file describes exactly how this app plugs into `config/apps.json`.
 
 ## 2. Detected app type
 
-**docker** — `docker-compose.yml` present at the root.
+**docker** — `docker-compose.yml` present in `apps/web/`. The build context is the
+monorepo root, because the web app depends on `packages/dsp`.
 
-vps-ops will run:
+From the monorepo root, vps-ops will run:
 ```
-docker compose up -d --remove-orphans
+docker compose -f apps/web/docker-compose.yml up -d --remove-orphans
 ```
 
 ## 3. Containers
@@ -32,7 +33,8 @@ docker compose up -d --remove-orphans
 ## 4. Network & Traefik
 
 - External Docker network: `traefik_proxy` (must already exist on the VPS)
-- Traefik labels defined directly in `docker-compose.yml` (HTTPS + HTTP→HTTPS redirect + HSTS)
+- Traefik labels for HTTPS defined directly in `docker-compose.yml`
+- HTTP→HTTPS redirect handled globally by the Traefik `web` entrypoint
 - Domain configured via the `BEATMAKERBOX_DOMAIN` env var
 - ACME resolver: `le` (Let's Encrypt — defined in the global Traefik config)
 
@@ -40,19 +42,25 @@ docker compose up -d --remove-orphans
 
 - `GET /` → `200` (SPA, the index is also the health page)
 - Native Docker healthcheck baked into the `Dockerfile` (`wget -qO- /`)
-- No DB / backend call → very fast check
+- No DB / backend call → very fast check. It does not cover the packs API.
 
-## 6. No database
+## 6. Packs API dependency
 
-The app is 100% client-side. No server storage, no backend.
+The web container is static and has no database. The audio tools run entirely in
+the browser, but the `/packs` pages call the aggregator, deployed separately:
+see [its integration guide](../aggregator/INTEGRATION-VPS-OPS.md).
+Its `CORS_ORIGINS` must include the web app's origin.
 
 ## 7. Environment variables
 
 | Variable | Where | Description |
 |---|---|---|
-| `BEATMAKERBOX_DOMAIN` | `.env` (root) | Public domain — used in Traefik labels |
+| `BEATMAKERBOX_DOMAIN` | `apps/web/.env` | **Required.** Public domain — used in Traefik labels |
+| `VITE_PACKS_API_URL` | `apps/web/.env` | **Required at build time.** Public packs API URL, including `/api`, no trailing slash (e.g. `https://api.beatmakerbox.com/api`) |
 
-The `.env` is read by docker compose at startup (not by the app — the SPA is fully static).
+The `.env` is read by docker compose, which passes `VITE_PACKS_API_URL` as a build
+argument. Its value is inlined in the public JavaScript: never put a secret in it.
+Changing it requires a rebuild, not just a restart.
 
 ## 8. Suggested `apps.json` block
 
@@ -65,7 +73,7 @@ The `.env` is read by docker compose at startup (not by the app — the SPA is f
   "repo": "git@github.com:<owner>/beatmakerbox.git",
   "branch": "main",
   "autoAttachPrefix": "beatmakerbox-",
-  "envFiles": ["/opt/apps/beatmakerbox/.env"],
+  "envFiles": ["/opt/apps/beatmakerbox/apps/web/.env"],
   "routing": {
     "domains": ["${BEATMAKERBOX_DOMAIN}"],
     "internalPort": 80,
@@ -85,8 +93,8 @@ The `.env` is read by docker compose at startup (not by the app — the SPA is f
       "steps": [
         { "cmd": "git",    "args": ["fetch", "origin", "main"] },
         { "cmd": "git",    "args": ["reset", "--hard", "origin/main"] },
-        { "cmd": "docker", "args": ["compose", "build", "web"] },
-        { "cmd": "docker", "args": ["compose", "up", "-d", "--remove-orphans"] }
+        { "cmd": "docker", "args": ["compose", "-f", "apps/web/docker-compose.yml", "build", "web"] },
+        { "cmd": "docker", "args": ["compose", "-f", "apps/web/docker-compose.yml", "up", "-d", "--remove-orphans"] }
       ],
       "verify": ["site"],
       "verifyRetries": 6,
@@ -94,8 +102,8 @@ The `.env` is read by docker compose at startup (not by the app — the SPA is f
       "enableAutoRollback": true,
       "rollback": [
         { "cmd": "git",    "args": ["reset", "--hard", "${PREV_SHA}"] },
-        { "cmd": "docker", "args": ["compose", "build", "web"] },
-        { "cmd": "docker", "args": ["compose", "up", "-d", "--remove-orphans"] }
+        { "cmd": "docker", "args": ["compose", "-f", "apps/web/docker-compose.yml", "build", "web"] },
+        { "cmd": "docker", "args": ["compose", "-f", "apps/web/docker-compose.yml", "up", "-d", "--remove-orphans"] }
       ]
     }
   }
@@ -111,7 +119,7 @@ The `.env` is read by docker compose at startup (not by the app — the SPA is f
 5. Domain: `<your-domain>` (will be injected into `routing.domains`)
 6. Internal port: `80`
 7. Follow the SSE trace: clone → build → up → patch `apps.json`
-8. **Before the final `up`**: `ssh ubuntu@<vps>` and create `/opt/apps/beatmakerbox/.env` with `BEATMAKERBOX_DOMAIN=...`
+8. **Before the build**: `ssh ubuntu@<vps>` and create `/opt/apps/beatmakerbox/apps/web/.env` with `BEATMAKERBOX_DOMAIN=...` and `VITE_PACKS_API_URL=...`
 9. Tick *Restart vps-ops* at the end
 
 ## 10. Pre-onboarding checklist
@@ -125,11 +133,14 @@ On the VPS (once):
 Locally:
 
 - [ ] `pnpm install && pnpm build` passes
-- [ ] `docker compose build` passes (optional but recommended)
+- [ ] `apps/web/.env` created from `.env.example`, then
+      `docker compose -f apps/web/docker-compose.yml build` passes (optional but recommended)
 
 ## 11. Troubleshooting
 
-- **Traefik 404** → check `BEATMAKERBOX_DOMAIN` in `/opt/apps/beatmakerbox/.env`, then `docker compose up -d`
+- **Traefik 404** → check `BEATMAKERBOX_DOMAIN` in `/opt/apps/beatmakerbox/apps/web/.env`, then `docker compose -f apps/web/docker-compose.yml up -d`
+- **Build fails on `VITE_PACKS_API_URL`** → the variable is missing from `/opt/apps/beatmakerbox/apps/web/.env`
+- **Site up but packs do not load** → check `VITE_PACKS_API_URL` (rebuild after changing it) and the aggregator's `CORS_ORIGINS`
 - **Cert not issued** → verify the `le` resolver is set up in the global Traefik config and that port 80 is open for the HTTP-01 challenge
-- **Vue Router routes 404 after refresh** → should not happen; the `try_files $uri $uri/ /index.html` in `nginx.conf` handles SPA fallback
+- **Vue Router routes 404 after refresh** → should not happen; the `try_files $uri $uri.html $uri/ /index.html` in `nginx.conf` handles SPA fallback
 - **Build OOM** → add `NODE_OPTIONS=--max-old-space-size=2048` to the Dockerfile (build stage)
