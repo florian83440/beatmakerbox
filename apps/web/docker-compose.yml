@@ -12,6 +12,8 @@ services:
       # @beatmakerbox/dsp workspace package.
       context: ../..
       dockerfile: apps/web/Dockerfile
+      args:
+        VITE_PACKS_API_URL: ${VITE_PACKS_API_URL:?set VITE_PACKS_API_URL in .env}
     image: beatmakerbox:latest
     container_name: beatmakerbox-web-1
     restart: unless-stopped
