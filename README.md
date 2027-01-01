@@ -1,58 +1,48 @@
 # Beatmakerbox
 
 Free in-browser audio tools for beatmakers and producers.
-Everything runs **100% in the browser** — no upload, no tracker, no signup.
+Audio processing runs **100% in the browser** — no upload, no signup.
+The sample pack directory is served by a small separate API.
 
 ## Stack
 
-- Vue 3 + Vite + TypeScript
-- Tailwind CSS v4
-- Web Audio API (native decoding, real-time graphs)
-- [fft.js](https://github.com/indutny/fft.js) — pure-JS FFT
-- Web Workers for heavy DSP jobs
+- pnpm monorepo, TypeScript everywhere
+- Web: Vue 3, Vite, vite-ssg (pre-rendered pages), Tailwind CSS v4
+- Audio: Web Audio API, [fft.js](https://github.com/indutny/fft.js), Web Worker for BPM analysis
+- Packs API: Fastify, SQLite (`node:sqlite`), node-cron
 
-## Tools
+## Features
 
-| Tool | Route | Status |
-|---|---|---|
-| Key Finder | `/key-finder` | ✅ Live |
-| BPM Finder | `/bpm-finder` | ✅ Live |
-| EQ Visualizer | `/eq-visualizer` | ✅ Live |
-| 808 / Note Tuner | `/note-tuner` | 🚧 Planned |
-| Mic Tuner | `/mic-tuner` | 🚧 Planned |
-| Metronome | `/metronome` | 🚧 Planned |
+| Feature | Route |
+|---|---|
+| Key Finder | `/key-finder` |
+| BPM Finder | `/bpm-finder` |
+| EQ Visualizer | `/eq-visualizer` |
+| Metronome | `/metronome` |
+| Note Tuner | `/note-tuner` |
+| Sample Chopper | `/sample-chopper` |
+| Gain Meter | `/gain-meter` |
+| BPM Tap | `/bpm-tap` |
+| Bit Crusher | `/bit-crusher` |
+| Free sample packs | `/packs` |
 
 ## Architecture
 
 ```
-src/
-  dsp/                  # Pure TS — no Vue, no DOM beyond AudioContext
-    decode.ts           # File → AudioBuffer, mono mixdown, downsampling, slicing
-    windowing.ts        # Hann window cache, applyWindow
-    fft.ts              # SpectrumAnalyzer (fft.js wrapper)
-    notes.ts            # Hz ↔ note ↔ cents, pitch classes
-    chroma.ts           # 12-bin chromagram from windowed FFTs
-    key.ts              # Krumhansl-Schmuckler key estimation
-    envelope.ts         # Spectral-flux onset detection function
-    autocorr.ts         # Normalized autocorrelation + parabolic interpolation
-    bpm.ts              # BPM pipeline (envelope → autocorr → octave folding)
-  composables/          # Vue glue around Web Audio
-    useAudioFile.ts     # File → reactive DecodedAudio + mono signal
-    useEqPlayer.ts      # <audio> + 7×BiquadFilter chain + AnalyserNode
-  components/
-    AppHeader.vue       AppFooter.vue
-    FileDropzone.vue    # Shared drag-and-drop (tool-tinted accent)
-  pages/                # One page = one tool = one route = one SEO target
-    Home.vue            KeyFinder.vue    BpmFinder.vue    EqVisualizer.vue
-  workers/
-    bpm.worker.ts       # Offloads analyzeBpm so the UI stays responsive
-  router/
-    index.ts            # Per-route title + meta description
+apps/
+  web/                  # Vue SPA, served by nginx in production
+    src/pages/          # One page = one route = one SEO target
+    src/components/     # Shared UI
+    src/composables/    # Vue glue around Web Audio
+    src/workers/        # BPM analysis off the main thread
+    src/lib/packsApi.ts # Packs API client
+  aggregator/           # Packs API: collects free packs from public sources
+    src/sources/        # One file per source
+    src/jobs/           # Aggregation and reclassification
+    src/api/            # HTTP routes
+packages/
+  dsp/                  # Pure TypeScript audio analysis, no Vue
 ```
-
-The DSP layer never imports Vue or the DOM (beyond `AudioContext` /
-`OfflineAudioContext`). This makes it trivially testable with Vitest
-and safe to move into a Web Worker (as already done for BPM).
 
 ## Algorithms
 
@@ -84,24 +74,43 @@ and safe to move into a Web Worker (as already done for BPM).
 
 ```bash
 pnpm install
-pnpm dev          # http://localhost:5173
-pnpm build        # production build → dist/
-pnpm preview      # serve the build on :3000
-pnpm type-check   # vue-tsc --noEmit
+pnpm dev              # web on http://localhost:5173
+pnpm dev:aggregator   # packs API on http://localhost:3002
+pnpm type-check       # all packages
 ```
+
+In development, Vite forwards `/api` to the local aggregator, so
+`VITE_PACKS_API_URL` is not needed.
+
+## Configuration
+
+| Variable | Used by | Description |
+|---|---|---|
+| `VITE_PACKS_API_URL` | web, **at build time** | Public URL of the packs API, including `/api`, no trailing slash |
+| `BEATMAKERBOX_DOMAIN` | web, Docker Compose | Public domain, used in the Traefik labels |
+
+- The web Docker build fails if `VITE_PACKS_API_URL` is missing. Changing it
+  requires a rebuild, not just a restart.
+- Vite inlines `VITE_*` variables in the JavaScript sent to browsers: never
+  put a key or password in them.
+- The aggregator has its own variables, documented in
+  [apps/aggregator/.env.example](./apps/aggregator/.env.example). Its
+  `CORS_ORIGINS` must include the web app's origin.
 
 ## Deployment
 
-See [INTEGRATION-VPS-OPS.md](./INTEGRATION-VPS-OPS.md) for the full
-integration with [vps-ops](https://github.com/florian83440/vps-ops).
-
-Quick local Docker test:
+Each app has its own `Dockerfile` and `docker-compose.yml`, and sits behind
+Traefik on the external `traefik_proxy` network. To build and start the web app:
 
 ```bash
+cd apps/web
 cp .env.example .env
-# edit BEATMAKERBOX_DOMAIN
+# edit BEATMAKERBOX_DOMAIN and VITE_PACKS_API_URL
 docker compose up -d --build
 ```
+
+Server setup details: [web](./apps/web/INTEGRATION-VPS-OPS.md),
+[aggregator](./apps/aggregator/INTEGRATION-VPS-OPS.md).
 
 ## License
 
